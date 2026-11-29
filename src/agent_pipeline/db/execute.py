@@ -56,5 +56,7 @@ def execute_sql(
 
     # Execute with timeout protection
     with sql_timeout(timeout_seconds), engine.connect() as conn:
-        df = pd.read_sql(text(limited_sql), conn)
+        result = conn.execute(text(limited_sql))
+        rows = result.fetchall()
+        df = pd.DataFrame(rows, columns=result.keys())
     return df

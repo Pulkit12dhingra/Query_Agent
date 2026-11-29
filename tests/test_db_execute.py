@@ -24,7 +24,9 @@ class TestDatabaseEngine:
         """Test database engine creation."""
         engine = create_db_engine("sqlite:///:memory:")
         assert engine is not None
-        assert str(engine.url) == "sqlite:///:memory:"
+        # SQLAlchemy percent-encodes the colon when rendering the URL string.
+        assert engine.url.database == ":memory:"
+        engine.dispose()
 
     def test_get_engine_singleton(self):
         """Test that get_engine returns same instance (singleton pattern)."""
