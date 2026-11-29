@@ -35,26 +35,16 @@ class TestLLMCreation:
         assert call_args["timeout"] == LLM_TIMEOUT
 
     @patch("agent_pipeline.llms.client.OllamaLLM")
-    def test_create_llm_connection_test(self, mock_ollama_class):
-        """Test that LLM creation includes connection testing."""
+    def test_create_llm_does_not_make_network_call(self, mock_ollama_class):
+        """Client construction should be lazy and avoid startup network calls."""
         mock_llm = Mock()
-        mock_llm.invoke.return_value = "OK"
         mock_ollama_class.return_value = mock_llm
 
-        create_llm()
+        llm = create_llm()
 
-        # Should test connection with simple prompt
-        mock_llm.invoke.assert_called_with("Hello, respond with just 'OK'")
-
-    @patch("agent_pipeline.llms.client.OllamaLLM")
-    def test_create_llm_connection_failure(self, mock_ollama_class):
-        """Test LLM creation when connection test fails."""
-        mock_llm = Mock()
-        mock_llm.invoke.side_effect = Exception("Connection failed")
-        mock_ollama_class.return_value = mock_llm
-
-        with pytest.raises(Exception, match="Connection failed"):
-            create_llm()
+        assert llm is mock_llm
+        mock_llm.invoke.assert_not_called()
+        assert mock_ollama_class.call_args.kwargs["base_url"]
 
     def test_get_llm_singleton(self):
         """Test that get_llm returns same instance (singleton pattern)."""
@@ -252,7 +242,7 @@ class TestLLMPerformance:
             call_llm("System", "User", max_retries=2)
 
         # Should sleep between retries
-        mock_sleep.assert_called_once_with(5)
+        mock_sleep.assert_called_once_with(1.0)
 
 
 class TestHuggingFaceRouting:
@@ -311,3 +301,109 @@ class TestHuggingFaceRouting:
             response = call_huggingface_llm("System", "User")
 
         assert response == "HF direct response"
+
+
+class TestLLMClientValidation:
+    """Validate retry configuration and backend error behaviour."""
+
+    @pytest.mark.parametrize("retries", [0, -1, True, 1.5, "2"])
+    def test_call_llm_rejects_invalid_retry_count(self, retries):
+        with pytest.raises(ValueError, match="max_retries must be a positive integer"):
+            call_llm("System", "User", max_retries=retries)
+
+    def test_call_llm_rejects_non_string_prompts(self):
+        with pytest.raises(TypeError, match="must be strings"):
+            call_llm("System", None)
+
+    def test_ollama_retry_does_not_retry_non_timeout_error(self, mock_llm):
+        mock_llm.invoke.side_effect = RuntimeError("model not found")
+        with pytest.raises(RuntimeError, match="model not found"):
+            from agent_pipeline.llms.client import _call_ollama_with_retry
+
+            _call_ollama_with_retry(mock_llm, "System", "User", 3)
+        assert mock_llm.invoke.call_count == 1
+
+    def test_huggingface_retries_timeout_and_returns_text(self, mock_llm):
+        mock_llm.invoke.side_effect = [TimeoutError("timed out"), "  answer  "]
+        with patch("agent_pipeline.llms.client.time.sleep") as sleep:
+            from agent_pipeline.llms.client import _call_huggingface_with_retry
+
+            result = _call_huggingface_with_retry(mock_llm, "System", "User", 2)
+        assert result == "answer"
+        sleep.assert_called_once_with(1.0)
+
+    def test_huggingface_does_not_retry_non_timeout_error(self, mock_llm):
+        mock_llm.invoke.side_effect = ValueError("invalid request")
+        with pytest.raises(ValueError, match="invalid request"):
+            from agent_pipeline.llms.client import _call_huggingface_with_retry
+
+            _call_huggingface_with_retry(mock_llm, "System", "User", 3)
+        assert mock_llm.invoke.call_count == 1
+
+    def test_reset_llm_cache_clears_cached_instance(self):
+        from agent_pipeline.llms import client
+
+        client._llm_instance = Mock()
+        client.reset_llm_cache()
+        assert client._llm_instance is None
+
+    def test_retry_delay_is_exponential_and_capped(self):
+        from agent_pipeline.llms.client import _retry_delay
+
+        assert [_retry_delay(i) for i in range(5)] == [1.0, 2.0, 4.0, 8.0, 8.0]
+
+
+def test_resolve_hf_device_prefers_cuda_when_available():
+    from types import SimpleNamespace
+
+    from agent_pipeline.llms.client import _resolve_hf_device
+
+    torch_module = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: True),
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+    )
+    assert _resolve_hf_device(torch_module, "auto") == "cuda"
+
+
+def test_resolve_hf_device_uses_mps_when_cuda_unavailable():
+    from types import SimpleNamespace
+
+    from agent_pipeline.llms.client import _resolve_hf_device
+
+    torch_module = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False),
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: True)),
+    )
+    assert _resolve_hf_device(torch_module, "auto") == "mps"
+
+
+def test_resolve_hf_device_falls_back_to_cpu():
+    from types import SimpleNamespace
+
+    from agent_pipeline.llms.client import _resolve_hf_device
+
+    torch_module = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False),
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+    )
+    assert _resolve_hf_device(torch_module, "auto") == "cpu"
+
+
+def test_resolve_hf_device_rejects_unavailable_explicit_cuda():
+    from types import SimpleNamespace
+
+    from agent_pipeline.llms.client import _resolve_hf_device
+
+    torch_module = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+    with pytest.raises(RuntimeError, match="CUDA is unavailable"):
+        _resolve_hf_device(torch_module, "cuda")
+
+
+def test_resolve_hf_device_rejects_unknown_device():
+    from types import SimpleNamespace
+
+    from agent_pipeline.llms.client import _resolve_hf_device
+
+    torch_module = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+    with pytest.raises(ValueError, match="Unsupported HF_DEVICE"):
+        _resolve_hf_device(torch_module, "tpu")
