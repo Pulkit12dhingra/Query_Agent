@@ -10,6 +10,7 @@ from sqlalchemy.engine import Engine
 
 from ..config import MAX_STEPS, PER_STEP_RETRIES
 from ..db.execute import execute_sql
+from ..guardrails import validate_user_request
 from ..llms.client import call_llm
 from ..prompts import PLANNER_SYSTEM, PLANNER_USER_TEMPLATE
 from ..rag.vectorstore import retrieve_schema_context
@@ -51,6 +52,7 @@ def parse_numbered_list(text: str) -> list[tuple[str, str]]:
 def plan_subtasks(user_request: str, max_steps: int = None) -> list[tuple[str, str]]:
     if max_steps is None:
         max_steps = MAX_STEPS
+    user_request = validate_user_request(user_request)
 
     print(f"[PLANNING] Starting task planning for: {user_request}")
     schema_ctx = retrieve_schema_context(user_request)
@@ -61,6 +63,10 @@ def plan_subtasks(user_request: str, max_steps: int = None) -> list[tuple[str, s
     )
     print("[PLANNING] Calling LLM for task breakdown...")
     plan_text = call_llm(PLANNER_SYSTEM, user_prompt)
+    if plan_text.strip().upper().startswith("OUT_OF_SCOPE:"):
+        raise ValueError(
+            "This assistant only supports safe, read-only database analytics requests."
+        )
 
     steps = parse_numbered_list(plan_text)
     if not steps:

@@ -9,6 +9,7 @@ import pandas as pd
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
+from ..agent.validate_sql import parse_read_only_sql
 from ..config import MAX_SQL_ROWS, SQL_TIMEOUT
 from .engine import get_engine
 
@@ -35,6 +36,8 @@ def execute_sql(
     Execute SQL directly with timeout protection; return DataFrame. Limits rows to avoid runaway results.
     Any errors will be raised as exceptions.
     """
+    if not isinstance(sql, str) or not sql.strip():
+        raise ValueError("sql must be a non-empty string")
     if engine is None:
         engine = get_engine()
     if max_rows is None:
@@ -42,20 +45,28 @@ def execute_sql(
     if timeout_seconds is None:
         timeout_seconds = SQL_TIMEOUT
 
-    # Clean the SQL - remove trailing semicolons and whitespace
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 1:
+        raise ValueError("max_rows must be a positive integer")
+    if (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, int)
+        or timeout_seconds < 1
+    ):
+        raise ValueError("timeout_seconds must be a positive integer")
+
     clean_sql = sql.strip().rstrip(";").strip()
+    parse_read_only_sql(clean_sql)
 
-    # Check if query already has LIMIT clause
-    sql_upper = clean_sql.upper()
-    if "LIMIT" not in sql_upper:
-        # Add LIMIT clause safely - max_rows is an integer parameter, not user input
-        limited_sql = f"SELECT * FROM ({clean_sql}) AS limited_query LIMIT {max_rows}"  # noqa: S608
-    else:
-        # Query already has LIMIT, use as-is
-        limited_sql = clean_sql
+    # Always apply an outer cap so a model-provided LIMIT cannot bypass policy.
+    limited_sql = f"SELECT * FROM ({clean_sql}) AS limited_query LIMIT {max_rows}"  # noqa: S608
 
-    # Execute with timeout protection
+    # Enforce database-level read-only mode where supported. Production
+    # credentials should also be restricted to SELECT-only permissions.
     with sql_timeout(timeout_seconds), engine.connect() as conn:
+        if engine.dialect.name == "sqlite":
+            conn.exec_driver_sql("PRAGMA query_only = ON")
+        elif engine.dialect.name in {"postgresql", "mysql"}:
+            conn.exec_driver_sql("SET TRANSACTION READ ONLY")
         result = conn.execute(text(limited_sql))
         rows = result.fetchall()
         df = pd.DataFrame(rows, columns=result.keys())

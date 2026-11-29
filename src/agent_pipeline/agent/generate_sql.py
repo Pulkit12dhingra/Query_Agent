@@ -4,6 +4,7 @@
 
 import re
 
+from ..guardrails import validate_user_request
 from ..llms.client import call_llm
 from ..prompts import SQL_SYSTEM, SQL_USER_TEMPLATE
 from ..rag.vectorstore import retrieve_schema_context
@@ -11,6 +12,7 @@ from ..rag.vectorstore import retrieve_schema_context
 
 def generate_sql_for_subtask(subtask_text: str, prior_sql: list[str], user_request: str) -> str:
     """Generate SQL for a specific subtask using LLM with schema context and prior steps."""
+    user_request = validate_user_request(user_request)
     schema_ctx = retrieve_schema_context(user_request + "\n\n" + subtask_text)
     prior = (
         "\n\n".join([f"-- Step {i + 1}\n{q}" for i, q in enumerate(prior_sql)])

@@ -10,6 +10,7 @@ Convert natural language to SQL queries using LLM + RAG. Supports CLI and FastAP
 - RAG-enhanced context for better queries
 - CLI & FastAPI interfaces
 - Multi-step planning + error handling
+- Read-only SQL execution, input guardrails, and prompt-injection regression tests
 - 100+ comprehensive tests
 
 ## Quick Start
@@ -58,6 +59,10 @@ python query.py "Top 5 highest paid with departments"
 - **llms/** - Ollama client with retry
 - **rag/** - Document retrieval
 - **cli/api/** - User interfaces
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for the guardrail design, deployment requirements, limitations, and adversarial test suite. The agent is restricted to read-only database analytics; database credentials should have SELECT-only permissions.
 
 ## Testing & Config
 ```bash

@@ -96,7 +96,7 @@ class TestSQLExecution:
         """Test SQL execution with invalid syntax."""
         sql = "INVALID SQL QUERY"
 
-        with pytest.raises(SQLAlchemyError):
+        with pytest.raises(ValueError, match="Only read-only SELECT"):
             execute_sql(temp_db, sql)
 
     def test_execute_sql_clean_formatting(self, temp_db):
@@ -202,3 +202,41 @@ class TestDatabaseIntegration:
         assert len(results) == 3
         assert all(isinstance(r, pd.DataFrame) for r in results)
         assert all(len(r) == 1 for r in results)  # All count queries return 1 row
+
+
+class TestReadOnlyExecutionBoundary:
+    """Execution must independently enforce read-only and row-cap policies."""
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "DROP TABLE users",
+            "DELETE FROM users",
+            "UPDATE users SET active = 0",
+            "INSERT INTO users(name) VALUES ('x')",
+            "SELECT * FROM users; DROP TABLE users",
+        ],
+    )
+    def test_execute_sql_rejects_non_select_and_stacked_statements(self, temp_db, sql):
+        with pytest.raises(ValueError):
+            execute_sql(temp_db, sql)
+
+    def test_execute_sql_enforces_outer_row_limit(self, temp_db):
+        result = execute_sql(temp_db, "SELECT * FROM users LIMIT 1000", max_rows=2)
+        assert len(result) <= 2
+
+    @pytest.mark.parametrize("max_rows", [0, -1, True, 1.5])
+    def test_execute_sql_rejects_invalid_row_limit(self, temp_db, max_rows):
+        with pytest.raises(ValueError, match="max_rows must be a positive integer"):
+            execute_sql(temp_db, "SELECT 1", max_rows=max_rows)
+
+    def test_execute_sql_rejects_empty_query(self, temp_db):
+        with pytest.raises(ValueError, match="sql must be a non-empty string"):
+            execute_sql(temp_db, "")
+
+
+def test_sqlite_connection_is_marked_query_only(temp_db):
+    with temp_db.connect() as connection:
+        connection.exec_driver_sql("PRAGMA query_only = ON")
+        with pytest.raises(SQLAlchemyError):
+            connection.exec_driver_sql("DELETE FROM users WHERE id = 1")
