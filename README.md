@@ -1,89 +1,104 @@
 # Query Automation Agent
 
-[![CI](https://github.com/Pulkit12dhingra/Query_Agent/workflows/CI/badge.svg)](https://github.com/Pulkit12dhingra/Query_Agent/actions)
-[![codecov](https://codecov.io/gh/Pulkit12dhingra/Query_Agent/branch/main/graph/badge.svg)](https://codecov.io/gh/Pulkit12dhingra/Query_Agent)
+[![CI](https://github.com/Pulkit12dhingra/Query_Agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Pulkit12dhingra/Query_Agent/actions/workflows/ci.yml)
 
-Convert natural language to SQL queries using LLM + RAG. Supports CLI and FastAPI interfaces.
+A Python application that turns natural-language questions into read-only SQL analytics using an LLM, schema retrieval (RAG), and a multi-step agent pipeline. It provides both a command-line interface and a FastAPI service.
 
 ## Features
-- Natural Language → SQL with LLM
-- RAG-enhanced context for better queries
-- CLI & FastAPI interfaces
-- Multi-step planning + error handling
-- 100+ comprehensive tests
 
-## Quick Start
+- Natural-language-to-SQL generation with an Ollama-hosted language model
+- Schema-aware retrieval using embeddings and a FAISS vector store
+- Multi-step query planning, SQL validation, execution retries, and result aggregation
+- CLI and FastAPI interfaces
+- Read-only SQL policy, request guardrails, row limits, and execution timeouts
+- Automated tests for API contracts, agent orchestration, RAG lifecycle, SQL execution, and adversarial inputs
 
-**Prerequisites:** Python 3.13+, Ollama `qwen2.5-coder:7b`, SQLite
+## Requirements
 
-**Install:**
+- Python 3.13 or newer
+- [uv](https://docs.astral.sh/uv/) for environment and dependency management
+- [Ollama](https://ollama.com/) with a compatible local model (the default configuration uses `qwen2.5-coder:7b`)
+- A supported database; SQLite is suitable for local evaluation
+
+## Setup
+
 ```bash
-git clone <repo> && cd query_automation
-uv install && source .venv/bin/activate && uv pip install -e .
-ollama serve  # separate terminal
+git clone https://github.com/Pulkit12dhingra/Query_Agent.git
+cd Query_Agent
+uv sync
+ollama pull qwen2.5-coder:7b
 ```
 
-**Usage:**
+Start Ollama in a separate terminal if it is not already running:
+
 ```bash
-# CLI
-python query.py "Show all users"
-python query.py "Find employees with salary > 60000"
-
-# FastAPI
-pip install fastapi uvicorn[standard] && python run_api.py
-
-# API call
-curl -X POST http://127.0.0.1:8000/query -H "Content-Type: application/json" \
-  -d '{"query": "Show top 10 highest paid employees"}'
-
-# Docker
-docker-compose up --build
+ollama serve
 ```
 
-## Database Schema
-- **users** (id, name, age) - 100 employees
-- **departments** (dept_id, dept_name, dept_head, location, budget) - 8 depts
-- **employee_records** (record_id, user_id, dept_id, hire_date, salary, performance_score, hours_worked)
+Configure the model, Ollama endpoint, and database connection using the environment variables documented in `src/agent_pipeline/config.py` and your `.env` file. Do not commit credentials or secrets.
 
-## Example Queries
+## Usage
+
+### Command line
+
 ```bash
 python query.py "Show all users"
-python query.py "Average salary by department"
-python query.py "Top 5 highest paid with departments"
+python query.py "Find employees with salary greater than 60000"
 ```
 
-## Architecture
-- **agent/** - SQL generation & validation
-- **db/** - Database engine & execution
-- **llms/** - Ollama client with retry
-- **rag/** - Document retrieval
-- **cli/api/** - User interfaces
+### FastAPI
 
-## Testing & Config
 ```bash
-python -m pytest tests/ -v  # 100+ tests
+uv run python run_api.py
 ```
 
-**Config:** `.env` file or edit `src/agent_pipeline/config.py`
+The API documentation is available at `http://127.0.0.1:8000/docs` when the server is running.
+
+Example request:
+
 ```bash
-MODEL_NAME=qwen2.5-coder:7b
-OLLAMA_BASE_URL=http://localhost:11434
+curl -X POST http://127.0.0.1:8000/query \
+  -H "Content-Type: application/json" \
+  -d '{"query": "Show the top 10 highest paid employees"}'
 ```
 
-## Troubleshooting
-1. **Module errors:** `source .venv/bin/activate`
-2. **Ollama issues:** `curl http://localhost:11434/api/version`
-3. **DB errors:** `python -m pytest tests/test_db_execute.py -v`
-4. **Debug:** `tail -f logs/agent_pipeline.log`
+### Docker
 
-## Dependencies
-**Core:** LangChain, SQLAlchemy, FAISS, HuggingFace
-**Dev:** pytest, ruff, mypy
+If using the supplied Compose configuration, review its environment and database settings before starting the services:
+
+```bash
+docker compose up --build
+```
+
+## Project layout
+
+- `src/agent_pipeline/agent/` - planning, SQL generation, and SQL validation
+- `src/agent_pipeline/api/` - FastAPI application
+- `src/agent_pipeline/db/` - database engine and guarded SQL execution
+- `src/agent_pipeline/llms/` - LLM client and retry behavior
+- `src/agent_pipeline/rag/` - schema/document loading and retrieval
+- `tests/` - unit, integration, API, and security regression tests
+
+## Security and limitations
+
+The application is designed for read-only database analytics. Generated SQL is checked before execution, execution applies an outer row limit, and supported database connections request read-only mode. User-request checks and prompt-injection patterns are heuristic defenses, not a guarantee that every malicious or out-of-scope request will be detected. SQL parsing also has dialect-specific limitations.
+
+**For any deployment containing valuable data, use a dedicated database account with SELECT-only privileges and grant access only to the required tables and columns.** Do not rely on application-side validation as the security boundary. Review [SECURITY.md](SECURITY.md) for the threat model, operational guidance, and adversarial tests.
+
+## Tests and code quality
+
+Install the development dependency group (included by default in `uv sync`) and run:
+
+```bash
+uv run pytest -q --cov=src --cov-report=term-missing
+uv run ruff check .
+uv run ruff format --check .
+```
 
 ## Contributing
-```bash
-git checkout -b feature/name && python -m pytest tests/ -v
-uv run ruff check . --fix && git commit -m "feat: description"
-```
 
-**License:** MIT
+Create a focused branch, add or update tests for behavior changes, and run the test and lint commands above before opening a pull request.
+
+## License
+
+MIT

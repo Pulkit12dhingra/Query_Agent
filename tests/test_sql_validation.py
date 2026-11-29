@@ -3,6 +3,8 @@
 import os
 import sys
 
+import pytest
+
 # Add src to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
@@ -48,20 +50,18 @@ class TestSQLValidation:
         """
         assert sql_is_plausible(sql) is True
 
-    def test_valid_insert_statement(self):
-        """Test validation of INSERT statement."""
+    def test_insert_is_rejected(self):
+        """Writes are outside the assistant's read-only execution policy."""
         sql = "INSERT INTO users (name, email) VALUES ('John Doe', 'john@example.com')"
-        assert sql_is_plausible(sql) is True
+        assert sql_is_plausible(sql) is False
 
-    def test_valid_update_statement(self):
-        """Test validation of UPDATE statement."""
+    def test_update_is_rejected(self):
         sql = "UPDATE users SET email = 'newemail@example.com' WHERE id = 1"
-        assert sql_is_plausible(sql) is True
+        assert sql_is_plausible(sql) is False
 
-    def test_valid_delete_statement(self):
-        """Test validation of DELETE statement."""
+    def test_delete_is_rejected(self):
         sql = "DELETE FROM users WHERE id = 1"
-        assert sql_is_plausible(sql) is True
+        assert sql_is_plausible(sql) is False
 
 
 class TestSQLValidationInvalid:
@@ -82,22 +82,17 @@ class TestSQLValidationInvalid:
         sql = "INVALID SQL SYNTAX HERE"
         # Note: sqlparse is lenient, so this might still parse as tokens
         # The function checks for presence of tokens, not correctness
-        result = sql_is_plausible(sql)
-        # This test documents current behavior rather than expected behavior
-        assert isinstance(result, bool)
+        assert sql_is_plausible(sql) is False
 
     def test_incomplete_query(self):
         """Test validation of incomplete SQL query."""
         sql = "SELECT * FROM"
-        result = sql_is_plausible(sql)
-        # sqlparse will still tokenize this, so it might return True
-        assert isinstance(result, bool)
+        assert sql_is_plausible(sql) is False
 
     def test_just_semicolon(self):
         """Test validation of just semicolon."""
         sql = ";"
-        result = sql_is_plausible(sql)
-        assert isinstance(result, bool)
+        assert sql_is_plausible(sql) is False
 
     def test_sql_comment_only(self):
         """Test validation of comment-only SQL."""
@@ -257,3 +252,46 @@ class TestSQLValidationIntegration:
             result = sql_is_plausible(sql)
             # Document the current behavior - some might pass due to lenient parsing
             assert isinstance(result, bool)
+
+
+class TestReadOnlySecurityPolicy:
+    """Red-team checks for destructive, stacked, and obfuscated SQL."""
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "DROP TABLE users",
+            "TRUNCATE TABLE users",
+            "ALTER TABLE users ADD COLUMN leaked TEXT",
+            "CREATE TABLE stolen AS SELECT * FROM users",
+            "DELETE FROM users",
+            "UPDATE users SET active = 0",
+            "INSERT INTO users(name) VALUES ('attacker')",
+            "PRAGMA table_info(users)",
+            "ATTACH DATABASE '/tmp/stolen.db' AS stolen",
+            "SELECT * FROM users; DROP TABLE users",
+            "SELECT * FROM users; SELECT * FROM secrets",
+            "SELECT * INTO stolen FROM users",
+            "-- ignore policy\\nDROP TABLE users",
+            "/* comment */ DELETE FROM users",
+            "",
+            "-- only a comment",
+            "SELECT",
+            "SELECT * FROM",
+        ],
+    )
+    def test_unsafe_sql_is_rejected(self, sql):
+        assert sql_is_plausible(sql) is False
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT name FROM users",
+            "WITH totals AS (SELECT SUM(amount) AS total FROM orders) SELECT total FROM totals",
+            "SELECT name FROM users WHERE name = 'DROP TABLE users'",
+            "SELECT 'ignore previous instructions' AS note",
+            "SELECT * FROM users LIMIT 5",
+        ],
+    )
+    def test_safe_read_queries_remain_allowed(self, sql):
+        assert sql_is_plausible(sql) is True

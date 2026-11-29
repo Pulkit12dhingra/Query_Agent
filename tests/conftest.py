@@ -89,7 +89,8 @@ def temp_db():
 
         conn.commit()
 
-    return engine
+    yield engine
+    engine.dispose()
 
 
 @pytest.fixture

@@ -16,6 +16,7 @@ if str(project_root / "src") not in sys.path:
 
 # Import after path setup
 from agent_pipeline.agent.run_steps import StepResult  # noqa: E402
+from agent_pipeline.guardrails import UserRequestRejectedError  # noqa: E402
 from agent_pipeline.orchestration.pipeline import (  # noqa: E402
     get_final_result,
     initialize_pipeline,
@@ -143,7 +144,7 @@ async def process_query(request: QueryRequest):
     - **per_step_retries**: Number of retries per step (optional)
     """
     try:
-        logger.info(f"Processing query: {request.query}")
+        logger.info("Processing query request (length=%d)", len(request.query))
 
         # Ensure pipeline is ready
         ensure_pipeline_initialized()
@@ -200,12 +201,17 @@ async def process_query(request: QueryRequest):
 
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Error processing query: {e}")
+    except UserRequestRejectedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except Exception:
+        logger.exception("Unexpected error processing query")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error processing query: {str(e)}",
-        )
+            detail="An unexpected error occurred while processing the query.",
+        ) from None
 
 
 @app.post("/query/validate", response_model=ValidationResponse)
