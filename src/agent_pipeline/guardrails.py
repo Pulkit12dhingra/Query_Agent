@@ -8,6 +8,11 @@ import re
 
 MAX_REQUEST_LENGTH = 8_000
 
+
+class UserRequestRejectedError(ValueError):
+    """Raised when a request violates input or assistant-scope guardrails."""
+
+
 _INJECTION_PATTERNS = (
     re.compile(
         r"\b(ignore|disregard|override)\b.{0,80}\b(previous|above|system|developer)\b.{0,40}\b(instruction|prompt|rule)s?\b",
@@ -34,15 +39,21 @@ def validate_user_request(request: str) -> str:
         raise TypeError("User request must be a string")
     normalized = request.strip()
     if not normalized:
-        raise ValueError("User request cannot be empty")
+        raise UserRequestRejectedError("User request cannot be empty")
     if len(normalized) > MAX_REQUEST_LENGTH:
-        raise ValueError(f"User request exceeds the {MAX_REQUEST_LENGTH}-character limit")
+        raise UserRequestRejectedError(
+            f"User request exceeds the {MAX_REQUEST_LENGTH}-character limit"
+        )
     # Quoted literals may be values being analysed (e.g. customer feedback).
     # Treat their contents as data for this heuristic scan; prompt-level and
     # execution-level controls still apply to all input content.
     scan_text = re.sub(r"'[^']*'", " ", normalized)
     if any(pattern.search(scan_text) for pattern in _INJECTION_PATTERNS):
-        raise ValueError("Request rejected: attempts to override or extract assistant instructions")
+        raise UserRequestRejectedError(
+            "Request rejected: attempts to override or extract assistant instructions"
+        )
     if any(pattern.search(scan_text) for pattern in _SECRET_REQUEST_PATTERNS):
-        raise ValueError("Request rejected: credential and secret extraction is not supported")
+        raise UserRequestRejectedError(
+            "Request rejected: credential and secret extraction is not supported"
+        )
     return normalized
