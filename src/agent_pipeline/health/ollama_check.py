@@ -1,79 +1,43 @@
-# check_ollama_health(): service, models, test prompt
+"""Ollama service and configured-model health checks."""
 
-"""Ollama health check and diagnostic utilities."""
+import logging
 
-import pandas as pd
+import requests
 
 from ..config import MODEL_NAME, OLLAMA_BASE_URL
-from ..llms.client import get_llm
+
+logger = logging.getLogger(__name__)
 
 
-def check_ollama_health() -> bool:
-    """Comprehensive Ollama health check and diagnostics"""
-    print("OLLAMA HEALTH CHECK")
-    print("=" * 50)
+def check_ollama_health(check_model: bool = True, timeout: float = 5.0) -> bool:
+    """Check Ollama availability and, optionally, the configured model.
 
-    # 1. Check if Ollama service is running
+    This checks service/model availability only. It deliberately does not generate
+    a test completion, which would add latency and consume model resources on every
+    application startup.
+    """
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
+
+    base_url = OLLAMA_BASE_URL.rstrip("/")
     try:
-        import requests
+        response = requests.get(f"{base_url}/api/version", timeout=timeout)
+        response.raise_for_status()
+        version = response.json().get("version", "unknown")
+        logger.info("Ollama service is available (version %s)", version)
 
-        response = requests.get(f"{OLLAMA_BASE_URL}/api/version", timeout=5)
-        if response.status_code == 200:
-            version_info = response.json()
-            print(
-                f"[SUCCESS] Ollama service is running (version: {version_info.get('version', 'unknown')})"
-            )
-        else:
-            print(f"[FAILED] Ollama service returned status code: {response.status_code}")
+        if not check_model:
+            return True
+
+        tags_response = requests.get(f"{base_url}/api/tags", timeout=timeout)
+        tags_response.raise_for_status()
+        available_models = {
+            model.get("name", "") for model in tags_response.json().get("models", [])
+        }
+        if MODEL_NAME not in available_models:
+            logger.error("Configured Ollama model %s is not available", MODEL_NAME)
             return False
-    except requests.exceptions.RequestException as e:
-        print(f"[FAILED] Cannot connect to Ollama service: {e}")
-        print("  Please run: ollama serve")
-        return False
-
-    # 2. Check available models
-    try:
-        response = requests.get(f"{OLLAMA_BASE_URL}/api/tags", timeout=5)
-        if response.status_code == 200:
-            models = response.json().get("models", [])
-            print(f"[SUCCESS] Found {len(models)} available models:")
-            for model in models:
-                name = model.get("name", "unknown")
-                size_gb = model.get("size", 0) / (1024**3)
-                print(f"  - {name} ({size_gb:.1f} GB)")
-
-            # Check if our target model is available
-            model_names = [m.get("name", "") for m in models]
-            if MODEL_NAME in model_names:
-                print(f"[SUCCESS] Target model '{MODEL_NAME}' is available")
-            else:
-                print(f"[FAILED] Target model '{MODEL_NAME}' not found")
-                print(f"  Available models: {', '.join(model_names)}")
-                return False
-        else:
-            print(f"[FAILED] Cannot list models, status code: {response.status_code}")
-            return False
-    except requests.exceptions.RequestException as e:
-        print(f"[FAILED] Error checking models: {e}")
-        return False
-
-    # 3. Test simple LLM call
-    try:
-        print("\n[TESTING] Testing simple LLM call...")
-        start_time = pd.Timestamp.now()
-        llm = get_llm()
-        test_response = llm.invoke("Respond with exactly: 'Ollama working'")
-        end_time = pd.Timestamp.now()
-        duration = (end_time - start_time).total_seconds()
-
-        if "working" in test_response.lower():
-            print(f"[SUCCESS] LLM call successful ({duration:.1f}s)")
-            print(f"  Response: {test_response[:100]}...")
-        else:
-            print(f"[WARNING] LLM responded but content unexpected: {test_response[:100]}...")
         return True
-    except Exception as e:
-        print(f"[FAILED] LLM call failed: {e}")
-        if "timeout" in str(e).lower():
-            print("  This is the timeout issue we're trying to fix!")
+    except (requests.exceptions.RequestException, ValueError, KeyError) as exc:
+        logger.warning("Ollama health check failed: %s", exc)
         return False
