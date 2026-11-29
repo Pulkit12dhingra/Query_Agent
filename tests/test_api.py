@@ -171,3 +171,21 @@ def test_query_returns_422_for_guardrail_rejection(monkeypatch):
 
     assert response.status_code == 422
     assert response.json()["detail"] == "Request rejected by guardrails"
+
+
+def test_query_returns_422_when_planner_marks_request_out_of_scope(monkeypatch):
+    from agent_pipeline.guardrails import UserRequestRejectedError
+
+    monkeypatch.setattr(fastapi_app, "initialize_pipeline", lambda: True)
+
+    def reject_request(**kwargs):
+        raise UserRequestRejectedError(
+            "This assistant only supports safe, read-only database analytics requests."
+        )
+
+    monkeypatch.setattr(fastapi_app, "run_query_pipeline", reject_request)
+
+    response = client.post("/query", json={"query": "Tell me a joke"})
+
+    assert response.status_code == 422
+    assert "only supports safe, read-only" in response.json()["detail"]

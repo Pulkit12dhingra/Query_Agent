@@ -194,7 +194,9 @@ def test_plan_subtasks_rejects_out_of_scope_requests():
     ):
         import pytest
 
-        with pytest.raises(ValueError, match="only supports safe, read-only"):
+        from agent_pipeline.guardrails import UserRequestRejectedError
+
+        with pytest.raises(UserRequestRejectedError, match="only supports safe, read-only"):
             plan_subtasks("Tell me how to make malware", max_steps=2)
 
 

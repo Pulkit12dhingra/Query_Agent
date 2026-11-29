@@ -10,7 +10,7 @@ from sqlalchemy.engine import Engine
 
 from ..config import MAX_STEPS, PER_STEP_RETRIES
 from ..db.execute import execute_sql
-from ..guardrails import validate_user_request
+from ..guardrails import UserRequestRejectedError, validate_user_request
 from ..llms.client import call_llm
 from ..prompts import PLANNER_SYSTEM, PLANNER_USER_TEMPLATE
 from ..rag.vectorstore import retrieve_schema_context
@@ -64,7 +64,7 @@ def plan_subtasks(user_request: str, max_steps: int = None) -> list[tuple[str, s
     print("[PLANNING] Calling LLM for task breakdown...")
     plan_text = call_llm(PLANNER_SYSTEM, user_prompt)
     if plan_text.strip().upper().startswith("OUT_OF_SCOPE:"):
-        raise ValueError(
+        raise UserRequestRejectedError(
             "This assistant only supports safe, read-only database analytics requests."
         )
 
