@@ -6,7 +6,6 @@ import pytest
 
 from agent_pipeline.agent.generate_sql import generate_sql_for_subtask
 
-
 MODULE = "agent_pipeline.agent.generate_sql"
 
 
