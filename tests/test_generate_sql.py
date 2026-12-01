@@ -109,5 +109,3 @@ def test_generate_sql_stops_before_retrieval_when_request_is_rejected():
     validate.assert_called_once_with("Unsafe request")
     retrieve.assert_not_called()
     call_llm.assert_not_called()
-
-[executed on device: Pulkits-MacBook-Air.local (2b766d8f-7b8f-4226-82b2-e8bcf810a664)]
