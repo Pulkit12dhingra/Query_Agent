@@ -59,13 +59,7 @@ def test_generate_sql_formats_prior_statements_in_order():
 
 @pytest.mark.parametrize("fence_label", ["sql", "SQL"])
 def test_generate_sql_extracts_multiline_sql_fence_case_insensitively(fence_label):
-    response = (
-        f"```{fence_label}\n"
-        "SELECT u.id, u.name\n"
-        "FROM users AS u\n"
-        "WHERE u.active = 1;\n"
-        "```"
-    )
+    response = f"```{fence_label}\nSELECT u.id, u.name\nFROM users AS u\nWHERE u.active = 1;\n```"
 
     with (
         patch(f"{MODULE}.validate_user_request", side_effect=lambda value: value),
@@ -78,11 +72,7 @@ def test_generate_sql_extracts_multiline_sql_fence_case_insensitively(fence_labe
             user_request="Show active users",
         )
 
-    assert result == (
-        "SELECT u.id, u.name\n"
-        "FROM users AS u\n"
-        "WHERE u.active = 1;"
-    )
+    assert result == ("SELECT u.id, u.name\nFROM users AS u\nWHERE u.active = 1;")
 
 
 def test_generate_sql_returns_trimmed_unfenced_response():
@@ -119,3 +109,5 @@ def test_generate_sql_stops_before_retrieval_when_request_is_rejected():
     validate.assert_called_once_with("Unsafe request")
     retrieve.assert_not_called()
     call_llm.assert_not_called()
+
+[executed on device: Pulkits-MacBook-Air.local (2b766d8f-7b8f-4226-82b2-e8bcf810a664)]
